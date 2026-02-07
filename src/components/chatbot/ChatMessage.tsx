@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react"
 import { motion } from "framer-motion"
-import { Scale, Pencil, Check, X, Copy, Check as CheckIcon, Paperclip, Eye } from "lucide-react"
+import { Scale, Pencil, Check, X, Copy, Check as CheckIcon, Paperclip, Eye, Sparkles } from "lucide-react"
 import ReactMarkdown from "react-markdown"
 import { TypewriterText } from "./TypewriterText"
 import { FilePreview } from "./FilePreview"
@@ -115,7 +115,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
               <span className="text-lg font-bold text-primary-foreground">{getUserInitial()}</span>
             </div>
           ) : (
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-secondary">
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-primary/20 to-primary/10 border-2 border-primary/30">
               {isFileReading ? (
                 <motion.div
                   animate={{
@@ -129,7 +129,22 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                   }}
                   className="flex items-center justify-center"
                 >
-                  <Paperclip className="h-5 w-5 text-blue-600" />
+                  <Paperclip className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+                </motion.div>
+              ) : isBotTyping ? (
+                <motion.div
+                  animate={{
+                    scale: [1, 1.2, 1],
+                    rotate: [0, 5, -5, 0]
+                  }}
+                  transition={{
+                    repeat: Infinity,
+                    duration: 2,
+                    ease: "easeInOut"
+                  }}
+                  className="flex items-center justify-center"
+                >
+                  <Sparkles className="h-4 w-4 text-primary" />
                 </motion.div>
               ) : (
                 <motion.div
@@ -153,10 +168,10 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
           initial={{ scale: 0.8, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ delay: index * 0.08 + 0.3 }}
-          className={`rounded-2xl px-4 py-3 relative shadow-sm ${
+          className={`rounded-2xl px-4 py-3 relative shadow-lg ${
               message.sender === "user"
-                ? "bg-gradient-to-r from-primary to-primary/80 text-primary-foreground"
-                : "bg-white border border-gray-100 dark:bg-gray-800 dark:border-gray-700 text-muted-foreground dark:text-gray-200"
+                ? "bg-gradient-to-br from-primary via-primary/95 to-primary/90 text-primary-foreground"
+                : "bg-gradient-to-br from-white via-gray-50 to-white border-2 border-gray-100/80 dark:from-slate-800 dark:via-slate-800 dark:to-slate-800 dark:border-slate-700/50 text-gray-900 dark:text-slate-100"
             } max-w-[85%] sm:max-w-[72%] md:max-w-[60%] lg:max-w-2xl`}
         >
             {/* subtle message tail */}
@@ -265,7 +280,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <p className="whitespace-pre-wrap text-sm leading-relaxed break-words hyphens-auto text-gray-900/80 dark:text-white">
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed break-words hyphens-auto text-gray-900 dark:text-slate-100">
                     {message.text}
                   </p>
                 )
@@ -282,21 +297,26 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
               )}
             </div>
           ) : message.sender === "bot" && isBotTyping ? (
-            <div>
+            <div className="space-y-2">
               {isFileReading && (
-                <div className="flex items-center gap-3 mb-2">
+                <motion.div 
+                  initial={{ opacity: 0, y: -10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="flex items-center gap-3 mb-3 p-2 bg-blue-50/50 dark:bg-blue-950/30 rounded-lg"
+                >
                   <motion.div
                     animate={{ rotate: 360 }}
                     transition={{ repeat: Infinity, duration: 1.6, ease: "linear" }}
-                    className="p-1 rounded-full bg-blue-50 dark:bg-blue-900"
+                    className="p-1.5 rounded-full bg-blue-100 dark:bg-blue-900"
                   >
-                    <Paperclip className="h-5 w-5 text-blue-600" />
+                    <Paperclip className="h-5 w-5 text-blue-600 dark:text-blue-400" />
                   </motion.div>
-                  <span className="text-primary font-semibold text-base animate-pulse">
-                    Reading file <AnimatedDots />
+                  <span className="text-primary font-semibold text-sm animate-pulse flex items-center gap-2">
+                    <span>Reading file</span>
+                    <AnimatedDots />
                   </span>
                   <FileShimmerBar />
-                </div>
+                </motion.div>
               )}
               <TypewriterText
                 text={message.isTyping ? (isFileReading ? "Reading and analyzing your file..." : "Analyzing your legal query...") : message.text}
@@ -308,19 +328,54 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
             </div>
           ) : message.sender === "user" ? (
             <div className="group flex items-center">
-              <p className="whitespace-pre-wrap text-sm leading-relaxed break-words hyphens-auto flex-1 text-gray-900/80 dark:text-white">
+              <p className="whitespace-pre-wrap text-sm leading-relaxed break-words hyphens-auto flex-1 text-gray-900 dark:text-slate-100">
                 {message.text}
               </p>
             </div>
           ) : (
-            <div className="text-sm leading-relaxed text-gray-900/80 dark:text-white">
+            <div className="text-sm leading-relaxed prose prose-sm max-w-none dark:prose-invert">
               <ReactMarkdown
                 components={{
-                  strong: ({ children }) => <strong className="font-bold text-primary">{children}</strong>,
-                  em: ({ children }) => <em className="italic text-amber-600 dark:text-amber-400">{children}</em>,
-                  p: ({ children }) => <p className="mb-2">{children}</p>,
-                  ul: ({ children }) => <ul className="list-disc ml-4 mb-2">{children}</ul>,
-                  li: ({ children }) => <li className="mb-1">{children}</li>,
+                  strong: ({ children }) => (
+                    <strong className="font-bold text-primary bg-primary/10 px-1 rounded">{children}</strong>
+                  ),
+                  em: ({ children }) => (
+                    <em className="italic text-amber-600 dark:text-amber-400 font-medium">{children}</em>
+                  ),
+                  p: ({ children }) => <p className="mb-3 text-gray-800 dark:text-slate-100">{children}</p>,
+                  ul: ({ children }) => (
+                    <ul className="list-disc ml-5 mb-3 space-y-1 text-gray-800 dark:text-slate-100">{children}</ul>
+                  ),
+                  ol: ({ children }) => (
+                    <ol className="list-decimal ml-5 mb-3 space-y-1 text-gray-800 dark:text-slate-100">{children}</ol>
+                  ),
+                  li: ({ children }) => <li className="mb-1 leading-relaxed text-gray-800 dark:text-slate-100">{children}</li>,
+                  h1: ({ children }) => (
+                    <h1 className="text-xl font-bold text-primary mb-2 mt-4">{children}</h1>
+                  ),
+                  h2: ({ children }) => (
+                    <h2 className="text-lg font-bold text-primary mb-2 mt-3">{children}</h2>
+                  ),
+                  h3: ({ children }) => (
+                    <h3 className="text-base font-semibold text-primary mb-1 mt-2">{children}</h3>
+                  ),
+                  code: ({ children, className }) => {
+                    const isInline = !className
+                    return isInline ? (
+                      <code className="bg-gray-200 dark:bg-gray-700 text-pink-600 dark:text-pink-400 px-1.5 py-0.5 rounded text-xs font-mono">
+                        {children}
+                      </code>
+                    ) : (
+                      <code className="block bg-slate-900 dark:bg-slate-950 text-emerald-400 dark:text-emerald-300 p-3 rounded-lg text-xs font-mono overflow-x-auto my-2">
+                        {children}
+                      </code>
+                    )
+                  },
+                  blockquote: ({ children }) => (
+                    <blockquote className="border-l-4 border-primary pl-4 italic text-gray-600 dark:text-gray-400 my-2">
+                      {children}
+                    </blockquote>
+                  ),
                 }}
               >
                 {message.text}
@@ -337,7 +392,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
               ) : (
                 <>
                   <span className="font-semibold text-primary">You</span>
-                  <span className="text-gray-900/80 dark:text-white">
+                  <span className="text-gray-700 dark:text-slate-400">
                     {(() => {
                       const t = typeof message.timestamp === 'string' ? new Date(message.timestamp) : message.timestamp;
                       return t && !isNaN(t.getTime()) ? t.toLocaleTimeString('en-US', {
@@ -360,7 +415,7 @@ export const ChatMessage: React.FC<ChatMessageProps> = ({
               )}
             </div>
                 {message.sender === "bot" && !isBotTyping && (
-              <div className="flex items-center gap-2 pt-1 opacity-80 text-[11px] text-gray-900/80 dark:text-white">
+              <div className="flex items-center gap-2 pt-1 opacity-80 text-[11px] text-gray-700 dark:text-slate-400">
                 
                 {!readOnly && (
                   <button

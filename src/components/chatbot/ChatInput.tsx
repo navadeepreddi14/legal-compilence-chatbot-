@@ -11,12 +11,12 @@ interface ChatInputProps {
   loading: boolean
   dragActive: boolean   // "global" drag state from page
   locked?: boolean      // <--- disables all input/UI while bot typing
-  uploadedFile: { id?: string; file?: File; name: string } | null
+  uploadedFiles: Array<{ id?: string; file?: File; name: string }>
   placeholder?: string
   onInputChange: (value: string) => void
   onSendMessage: () => void
   onFileUpload: (file: File) => void
-  onRemoveFile: () => void
+  onRemoveFile: (index: number) => void
   onSuccess?: (message: string, type?: 'success' | 'error') => void;
   onUploadClick?: () => boolean | void
 }
@@ -27,7 +27,7 @@ export const ChatInput = forwardRef<any, ChatInputProps>(({
   loading,
   dragActive,
   locked,
-  uploadedFile,
+  uploadedFiles,
   onInputChange,
   onSendMessage,
   onFileUpload,
@@ -164,7 +164,7 @@ export const ChatInput = forwardRef<any, ChatInputProps>(({
       initial={{ y: 100, opacity: 0 }}
       animate={{ y: 0, opacity: 1 }}
       transition={{ delay: 0.4 }}
-      className="border-t bg-background p-3 sm:p-4"
+      className="border-t border-border/50 bg-gradient-to-b from-background via-background to-background/95 p-3 sm:p-4 shadow-lg"
     >
       <div className="flex space-x-2 max-w-4xl mx-auto items-end">
         <div
@@ -174,28 +174,34 @@ export const ChatInput = forwardRef<any, ChatInputProps>(({
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
-          {/* File chips */}
+          {/* File chips - Multiple files support */}
           <AnimatePresence>
-            {uploadedFile && (
+            {uploadedFiles.length > 0 && (
               <motion.div
                 initial={{ opacity: 0, y: -10 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -10 }}
                 className="flex flex-wrap gap-2"
               >
-                <div
-                  className="flex items-center bg-secondary/80 backdrop-blur-sm px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium
-                  border border-border shadow-sm max-w-full sm:max-w-[220px] overflow-hidden transition-all hover:shadow-md">
-                  <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1.5 text-primary flex-shrink-0" />
-                  <span className="truncate flex-1 min-w-0">{uploadedFile.name}</span>
-                  <button 
-                    onClick={onRemoveFile} 
-                    title="Remove file"
-                    className="ml-2 flex-shrink-0 hover:text-red-600 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                    disabled={locked}
-                  >
-                    <X className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                  </button>
+                {uploadedFiles.map((file, index) => (
+                  <div
+                    key={index}
+                    className="flex items-center bg-secondary/80 backdrop-blur-sm px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium
+                    border border-border shadow-sm max-w-full sm:max-w-[220px] overflow-hidden transition-all hover:shadow-md">
+                    <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1.5 text-primary flex-shrink-0" />
+                    <span className="truncate flex-1 min-w-0">{file.name}</span>
+                    <button 
+                      onClick={() => onRemoveFile(index)} 
+                      title="Remove file"
+                      className="ml-2 flex-shrink-0 hover:text-red-600 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      disabled={locked}
+                    >
+                      <X className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                    </button>
+                  </div>
+                ))}
+                <div className="text-xs text-muted-foreground self-center">
+                  {uploadedFiles.length}/5 files
                 </div>
               </motion.div>
             )}
@@ -211,7 +217,7 @@ export const ChatInput = forwardRef<any, ChatInputProps>(({
               onPaste={handlePaste}
               onKeyDown={handleKeyDown}
               disabled={loading || locked}
-              className="min-h-[44px] sm:min-h-[48px] max-h-[120px] resize-none overflow-y-auto text-sm sm:text-base pr-12 sm:pr-14 py-3 leading-relaxed transition-all"
+              className="min-h-[44px] sm:min-h-[48px] max-h-[120px] resize-none overflow-y-auto text-sm sm:text-base pr-12 sm:pr-14 py-3 leading-relaxed transition-all border-2 focus-visible:border-primary/50 focus-visible:ring-2 focus-visible:ring-primary/20 shadow-sm"
               rows={1}
               style={{ background: undefined }}
             />
@@ -268,7 +274,7 @@ export const ChatInput = forwardRef<any, ChatInputProps>(({
         <motion.div whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }}>
           <Button
             onClick={onSend}
-            disabled={loading || locked || (!inputMessage.trim() && !uploadedFile)}
+            disabled={loading || locked || (!inputMessage.trim() && uploadedFiles.length === 0)}
             className="cursor-pointer h-10 w-10 sm:h-11 sm:w-11 p-0 flex-shrink-0 transition-all"
           >
             {loading ? (

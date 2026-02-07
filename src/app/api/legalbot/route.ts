@@ -62,11 +62,18 @@ export async function POST(request: NextRequest) {
     if (!userId && !isDemo) {
       return NextResponse.json({ error: 'User ID required' }, { status: 400 })
     }
-    const API_KEY = process.env.API_KEY
-    if (!API_KEY) {
-      return NextResponse.json({ error: 'API key not set' }, { status: 500 })
+    // Use a hosted Ollama endpoint in production; fall back to local in dev.
+    const ollamaBaseUrl = (process.env.OLLAMA_BASE_URL || '').trim()
+    const defaultDevUrl = process.env.NODE_ENV === 'production' ? '' : 'http://localhost:11434'
+    const resolvedBaseUrl = (ollamaBaseUrl || defaultDevUrl).replace(/\/+$/, '')
+    if (!resolvedBaseUrl) {
+      return NextResponse.json(
+        { error: 'OLLAMA_BASE_URL is not configured' },
+        { status: 500 }
+      )
     }
-    const API_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${API_KEY}`
+    const API_ENDPOINT = `${resolvedBaseUrl}/api/chat`
+    const MODEL = process.env.OLLAMA_MODEL || 'mistral' // Using chat API for better context handling
     const client = await clientPromise
     const db = client.db('legal_compliance_chatbot')
     let chat
@@ -80,27 +87,32 @@ export async function POST(request: NextRequest) {
       }
       messages = chat.messages || []
     }
-    // Add user message
+    
+    // Support multiple temporary files
+    const tempFileDataArray = body.tempFileDataArray || []
+    const fileNames = body.fileNames || []
+    
+    // Add user message with multiple files support
     const userMsg: {
       id: string
       text: string
       sender: string
       timestamp: Date
-      fileId?: string
-      tempFileData?: any
-      fileName?: string
+      fileIds?: string[]
+      tempFileDataArray?: any[]
+      fileNames?: string[]
     } = {
       id: Date.now().toString(),
-      text: body.message || (body.tempFileData ? 'File uploaded for analysis' : ''),
+      text: body.message || (fileNames.length > 0 ? `Analyze ${fileNames.length} file(s): ${fileNames.join(', ')}` : ''),
       sender: 'user',
       timestamp: new Date(),
-      fileId: undefined, // Will be set after successful file storage
-      tempFileData: body.tempFileData, // Include temporary file data
-      fileName: body.fileName || (body.tempFileData ? body.tempFileData.originalName : undefined),
+      fileIds: [], // Will be set after successful file storage
+      tempFileDataArray: tempFileDataArray, // Include all temporary files
+      fileNames: fileNames,
     }
 
-    // Pre-validate user question for legal compliance relevance (only if no file)
-    if (body.message && !body.tempFileData && !body.fileId) {
+    // Pre-validate user question for legal compliance relevance (only if no files)
+    if (body.message && (!tempFileDataArray || tempFileDataArray.length === 0)) {
       const messageLower = body.message.toLowerCase()
 
       // Allow friendly greetings and short small-talk locally with canned replies
@@ -221,7 +233,7 @@ export async function POST(request: NextRequest) {
       // We can remove this special handling
     }
 
-    // Build full conversation context for Gemini with system prompt
+    // Build full conversation context for Ollama with system prompt
     const systemPrompt = `You are a specialized Legal Compliance Assistant for Startups. Your role is to provide expert guidance on legal compliance matters specifically for startups and small businesses.
 
 CORE EXPERTISE AREAS:
@@ -264,7 +276,9 @@ Remember: You are NOT a replacement for professional legal counsel. Always recom
           sender: string
           text: any
           fileId?: string
+          fileIds?: string[]
           tempFileData?: any
+          tempFileDataArray?: any[]
           file?: { originalName: string }
         }) => {
           const role = m.sender === 'user' ? 'user' : 'model'
@@ -275,26 +289,15 @@ Remember: You are NOT a replacement for professional legal counsel. Always recom
             parts.push({ text: m.text })
           }
 
-          // Handle temporary file data (for current message)
-          if (m.tempFileData) {
+          // Handle temporary file data array (for current message)
+          if (m.tempFileDataArray && m.tempFileDataArray.length > 0) {
             try {
-              const fileData = m.tempFileData
-              
-              // If file was rejected, generate appropriate response
-              if (fileData.rejected) {
-                parts.push({ 
-                  text: fileData.rejectionReason || 'File rejected: Please upload documents related to startup legal compliance matters.' 
-                })
-              } else {
+              for (const fileData of m.tempFileDataArray) {
                 // For valid DOCX files, use extracted text
                 if (fileData.mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || 
                     fileData.originalName.toLowerCase().endsWith('.docx')) {
                   if (fileData.extractedText) {
-                    // File has already been validated during upload for legal content
-                    const prompt = !m.text || m.text === 'File uploaded for analysis' || m.text.startsWith('Analyze this file:') 
-                      ? `Please analyze this legal document for startup compliance considerations. Focus on key legal terms, compliance requirements, potential risks, and actionable recommendations.\n\nDocument content from ${fileData.originalName}:\n\n${fileData.extractedText}`
-                      : `${m.text}\n\nDocument content from ${fileData.originalName}:\n\n${fileData.extractedText}`;
-                    
+                    const prompt = `Document: ${fileData.originalName}\n\n${fileData.extractedText}`;
                     parts.push({ text: prompt })
                   } else {
                     parts.push({ 
@@ -310,17 +313,16 @@ Remember: You are NOT a replacement for professional legal counsel. Always recom
                     },
                   }
                   parts.push(filePart as any)
-                  
-                  // Add legal analysis request for file-only messages
-                  if (!m.text || m.text === 'File uploaded for analysis' || m.text.startsWith('Analyze this file:')) {
-                    parts.push({ 
-                      text: `Please analyze this document for startup legal compliance considerations. Focus on legal terms, compliance requirements, and actionable recommendations for the file: ${fileData.originalName}` 
-                    })
-                  }
                 }
               }
+              // Add legal analysis request if there's user text or only files
+              if (!m.text || m.text.startsWith('Analyze')) {
+                parts.push({ 
+                  text: 'Please analyze these documents for startup legal compliance considerations. Focus on key legal terms, compliance requirements, potential risks, and actionable recommendations.' 
+                })
+              }
             } catch (e) {
-              console.error('Error processing temporary file data:', e)
+              console.error('Error processing temporary file data array:', e)
             }
           }
 
@@ -402,16 +404,101 @@ Remember: You are NOT a replacement for professional legal counsel. Always recom
     // The logic to find the most recent file is now handled by the mapping above.
     // We can remove the separate block that was here.
 
-    // Call Gemini API with full context and file if present
-    const geminiRes = await fetch(API_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: messagesWithSystemPrompt }),
-    })
-    const geminiData = await geminiRes.json()
+    // Log request details before calling Ollama
+    console.log(`[Ollama Request] Model: ${MODEL}, Messages: ${messagesWithSystemPrompt.length}`)
+    
+    // Helper function to call Ollama API with retry logic
+    async function callOllamaWithRetry(maxRetries = 3) {
+      for (let attempt = 1; attempt <= maxRetries; attempt++) {
+        try {
+          // Build chat messages for context-aware conversation
+          const ollamaMessages = messagesWithSystemPrompt.map(msg => ({
+            role: msg.role === 'model' ? 'assistant' : msg.role,
+            content: msg.parts?.[0]?.text || ''
+          }))
+          
+          console.log(`[Ollama Request] Attempt ${attempt}/${maxRetries}, Context: ${ollamaMessages.length} messages`)
+          
+          const ollamaRes = await fetch(API_ENDPOINT, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: MODEL,
+              messages: ollamaMessages,
+              stream: false,
+              options: {
+                temperature: 0.7,
+                num_ctx: 2048, // Reduced for faster responses
+                top_p: 0.9,
+                top_k: 40,
+              }
+            }),
+          })
+          
+          console.log(`[Ollama Response] Attempt ${attempt}/${maxRetries} - Status: ${ollamaRes.status} ${ollamaRes.statusText}`)
+          
+          // If successful, return response
+          if (ollamaRes.ok) {
+            const ollamaData = await ollamaRes.json()
+            return { ollamaRes, ollamaData, success: true }
+          }
+          
+          // If error, retry a few times
+          if (attempt < maxRetries) {
+            const waitTime = Math.pow(2, attempt) * 1000
+            console.log(`[Ollama Retry] Error. Waiting ${waitTime}ms before retry ${attempt + 1}...`)
+            await new Promise(resolve => setTimeout(resolve, waitTime))
+            continue
+          }
+          
+          // For other errors, return immediately
+          const ollamaData = await ollamaRes.json()
+          return { ollamaRes, ollamaData, success: false }
+        } catch (error) {
+          console.error(`[Ollama Attempt ${attempt} Error]`, error)
+          if (attempt < maxRetries) {
+            const waitTime = Math.pow(2, attempt) * 1000
+            console.log(`[Ollama Retry] Error occurred. Waiting ${waitTime}ms before retry ${attempt + 1}...`)
+            await new Promise(resolve => setTimeout(resolve, waitTime))
+          } else {
+            throw error
+          }
+        }
+      }
+      throw new Error('Max retries exceeded for Ollama API')
+    }
+    
+    // Call Ollama API with automatic retry
+    const { ollamaRes, ollamaData } = await callOllamaWithRetry()
+    
+    // Log full response for debugging
+    console.log(`[Ollama Data] Response length: ${ollamaData?.response?.length || 0} characters`)
+    
     let botText = 'Sorry, I could not get a response.'
-    if (geminiData?.candidates?.[0]?.content?.parts?.[0]?.text) {
-      botText = geminiData.candidates[0].content.parts[0].text
+    
+    // Check if response is OK
+    if (!ollamaRes.ok) {
+      console.error(`[Ollama Error] API returned error status ${ollamaRes.status}`)
+      console.error(`[Ollama Error Details]`, ollamaData)
+      
+      if (ollamaRes.status === 500) {
+        botText = 'Ollama service error. Make sure Ollama is running: ollama serve'
+      } else if (ollamaRes.status === 404) {
+        botText = 'Model not found. Make sure to run: ollama pull mistral'
+      } else if (ollamaData?.error) {
+        botText = `Error: ${ollamaData.error}`
+      }
+    } else if (ollamaData?.message?.content) {
+      // Ollama chat API returns the response in message.content
+      botText = ollamaData.message.content.trim()
+      botText = botText.substring(0, 5000) // Limit response length
+    } else if (ollamaData?.response) {
+      // Fallback for generate API format
+      botText = ollamaData.response.trim()
+      botText = botText.substring(0, 5000)
+    } else {
+      console.error(`[Ollama Error] Unexpected response structure:`, JSON.stringify(ollamaData, null, 2))
+      botText = 'Ollama returned an unexpected format. Please try again.'
     }
     const botMsg = {
       id: (Date.now() + 1).toString(),
@@ -420,36 +507,36 @@ Remember: You are NOT a replacement for professional legal counsel. Always recom
       timestamp: new Date(),
     }
     messages.push(botMsg)
+    
+    console.log(`[Bot Message Created] ID: ${botMsg.id}, Text length: ${botMsg.text.length}, Total messages: ${messages.length}`)
+    console.log(`[Messages Array Before Save] Count: ${messages.length}, Last message sender: ${messages[messages.length - 1]?.sender}`)
 
-    // If we have temporary file data and bot response was successful, store the file now (skip in demo)
-    let fileId = undefined
-    if (!isDemo && userMsg.tempFileData && !userMsg.tempFileData.rejected && botText && botText !== 'Sorry, I could not get a response.') {
+    // Store multiple temporary files after successful bot response (skip in demo)
+    if (!isDemo && userMsg.tempFileDataArray && userMsg.tempFileDataArray.length > 0 && botText && botText !== 'Sorry, I could not get a response.') {
       try {
-        const fileDoc = {
-          originalName: userMsg.tempFileData.originalName,
-          mimeType: userMsg.tempFileData.mimeType,
-          data: userMsg.tempFileData.data,
-          extractedText: userMsg.tempFileData.extractedText,
-          uploadedBy: userId,
-          uploadedAt: new Date(),
+        const fileIds: string[] = []
+        for (const fileData of userMsg.tempFileDataArray) {
+          const fileDoc = {
+            originalName: fileData.originalName,
+            mimeType: fileData.mimeType,
+            data: fileData.data,
+            extractedText: fileData.extractedText || '',
+            uploadedBy: userId,
+            uploadedAt: new Date(),
+          }
+          
+          const fileResult = await db.collection('files').insertOne(fileDoc)
+          fileIds.push(fileResult.insertedId.toString())
         }
         
-        const fileResult = await db.collection('files').insertOne(fileDoc)
-        fileId = fileResult.insertedId.toString()
+        // Update the user message with actual fileIds and remove tempFileDataArray
+        userMsg.fileIds = fileIds
+        delete userMsg.tempFileDataArray
         
-        // Update the user message with the actual fileId and remove tempFileData
-        userMsg.fileId = fileId
-        delete userMsg.tempFileData
-        
-        console.log('File stored successfully after bot response:', fileId)
+        console.log(`${fileIds.length} file(s) stored successfully after bot response`)
       } catch (error) {
-        console.error('Error storing file after successful bot response:', error)
+        console.error('Error storing files after successful bot response:', error)
       }
-    } else if (userMsg.tempFileData && userMsg.tempFileData.rejected) {
-      // For rejected files, keep the rejection info but don't store the file
-      userMsg.fileName = 'File rejected'
-      delete userMsg.tempFileData
-      console.log('File was rejected, not storing in database')
     }
 
     // Save chat unless demo mode; return chat-like object
@@ -472,12 +559,16 @@ Remember: You are NOT a replacement for professional legal counsel. Always recom
         })
         chat = await db.collection('chats').findOne({ _id: result.insertedId })
       }
+      console.log(`[API Response] Chat ID: ${chat?._id}, Messages in chat: ${chat?.messages?.length}, Last message: ${chat?.messages?.[chat.messages.length - 1]?.sender}`)
       return NextResponse.json({ chat })
     }
     const demoChat = { title, messages }
+    console.log(`[Demo Mode Response] Messages: ${demoChat.messages.length}, Last message: ${demoChat.messages[demoChat.messages.length - 1]?.sender}`)
     return NextResponse.json({ chat: demoChat })
-  } catch {
-    return NextResponse.json({ error: 'Failed to process message' }, { status: 500 })
+  } catch (error) {
+    console.error('[API Error] Failed to process message:', error)
+    const errorMessage = error instanceof Error ? error.message : String(error)
+    return NextResponse.json({ error: 'Failed to process message', details: errorMessage }, { status: 500 })
   }
 }
 
@@ -499,10 +590,14 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'Chat not found or user not authorized' }, { status: 404 })
     }
 
-    // Collect all file IDs from the messages in the chat
+    // Collect all file IDs from the messages in the chat (support both fileId and fileIds)
     const fileIdsToDelete = chatToDelete.messages
-      .map((message: { fileId?: string }) => message.fileId)
-      .filter((fileId: string | undefined): fileId is string => !!fileId)
+      .flatMap((message: any) => {
+        const ids: string[] = []
+        if (message.fileId) ids.push(message.fileId)
+        if (message.fileIds && Array.isArray(message.fileIds)) ids.push(...message.fileIds)
+        return ids
+      })
       .map((fileId: string) => new ObjectId(fileId))
 
     // If there are files to delete, delete them from the 'files' collection

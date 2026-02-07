@@ -302,10 +302,10 @@ const LegalComplianceChatBotContent: React.FC = () => {
                 onFileUpload={handleFileUpload}
                 // Lock input when bot is typing, when loading, or when trial question limit reached
                 locked={!!typingMessageId || loading || userQuestions >= 3}
-                uploadedFile={uploadedFile}
+                uploadedFiles={uploadedFile ? [uploadedFile] : []}
                 // Allow removing a staged upload before sending
-                onRemoveFile={() => {
-                  setUploadedFile(null)
+                onRemoveFile={(index) => {
+                  if (index === 0) setUploadedFile(null)
                 }}
               />
 

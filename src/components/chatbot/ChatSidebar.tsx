@@ -236,7 +236,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
                       No chat history yet
                     </motion.div>
                   ) : (
-                    chatHistory.map((chat, index) => (
+                    chatHistory.filter((chat) => chat && chat._id && chat.title).map((chat, index) => (
                       <motion.div key={chat._id}
                         initial={{ opacity: 0, x: -20, scale: 0.95 }}
                         animate={{ opacity: 1, x: 0, scale: 1 }}
@@ -258,14 +258,14 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
                               whileTap={{ scale: 0.9 }}
                             >
                               <span className="text-sm font-bold text-primary-foreground">
-                                {chat.title?.[0]?.toUpperCase() || "#"}
+                                {chat?.title?.[0]?.toUpperCase() || "#"}
                               </span>
                             </motion.button>
                             <div className="flex-1 min-w-0 cursor-pointer" onClick={() => onContinueChat(chat)}>
-                              <div className="font-semibold text-foreground truncate text-sm">{chat.title}</div>
+                              <div className="font-semibold text-foreground truncate text-sm">{chat?.title || "Untitled"}</div>
                               <div className="text-xs text-muted-foreground truncate flex items-center gap-1">
                                 <MessageCircle className="h-3 w-3" />
-                                {chat.messages?.length || 0} messages
+                                {chat?.messages?.length || 0} messages
                               </div>
                             </div>
                             {/* Enhanced Dropdown for mobile and desktop */}
@@ -385,7 +385,7 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
                   No chat history yet
                 </motion.div>
               ) : (
-                chatHistory.map((chat, index) => (
+                chatHistory.filter((chat) => chat && chat._id && chat.title).map((chat, index) => (
                   <motion.div
                     key={chat._id}
                     initial={{ opacity: 0, x: -10 }}
@@ -401,14 +401,14 @@ export const ChatSidebar: React.FC<ChatSidebarProps> = ({
                       whileHover={{ scale: 1.1 }}
                     >
                       <span className="text-sm font-bold text-primary-foreground">
-                        {chat.title?.[0]?.toUpperCase() || "#"}
+                        {chat?.title?.[0]?.toUpperCase() || "#"}
                       </span>
                     </motion.div>
                     <div className="flex-1 min-w-0 cursor-pointer" onClick={() => { onContinueChat(chat); setShowHistoryPopup(false); }}>
-                      <div className="font-semibold text-foreground truncate text-sm">{chat.title}</div>
+                      <div className="font-semibold text-foreground truncate text-sm">{chat?.title || "Untitled"}</div>
                       <div className="text-xs text-muted-foreground truncate flex items-center gap-1">
                         <MessageCircle className="h-3 w-3" />
-                        {chat.messages?.length || 0} messages
+                        {chat?.messages?.length || 0} messages
                       </div>
                     </div>
                     <div

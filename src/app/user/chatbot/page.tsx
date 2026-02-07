@@ -33,11 +33,11 @@ const LegalComplianceChatBotContent: React.FC = () => {
   const [pageDragActive, setPageDragActive] = useState(false)
   const [userId, setUserId] = useState<string | null>(null)
   const [typingMessageId, setTypingMessageId] = useState<string | null>(null)
-  // uploadedFile may be local (file present) or already uploaded (id present)
-  const [uploadedFile, setUploadedFile] = useState<{ id?: string; file?: File; name: string } | null>(null)
+  // Support multiple files (up to 5)
+  const [uploadedFiles, setUploadedFiles] = useState<Array<{ id?: string; file?: File; name: string }>>([])
   const toast = useToast()
   const [, setIsFileReading] = useState(false)
-  const { show: showSuccessMessage, message: successMessage, type: messageType, showMessage, hideMessage } = useSuccessMessage()
+  const { show: showSuccessMessage, message: successMessage, type: messageType, showMessage, hideMessage} = useSuccessMessage()
 
   const { open, openMobile, isMobile, setOpen, setOpenMobile } = useSidebar()
 
@@ -227,32 +227,30 @@ const LegalComplianceChatBotContent: React.FC = () => {
     navigator.clipboard.writeText(link)
   }
 
-  // Main SEND LOGIC now supports fileId
+  // Main SEND LOGIC now supports multiple files
   const sendMessage = async () => {
-    if ((!inputMessage.trim() && !uploadedFile) || !userId) return
+    if ((!inputMessage.trim() && uploadedFiles.length === 0) || !userId) return
     setLoading(true)
     
-    // Set file reading state if there's a file
-    if (uploadedFile) {
+    //Set file reading state if there are files
+    if (uploadedFiles.length > 0) {
       setIsFileReading(true)
     }
     
     const tempTypingId = `temp-${Date.now()}`
     const tempTypingMsg: Message = {
       id: tempTypingId,
-      text: uploadedFile ? "Reading and analyzing your file..." : "Analyzing your legal query...",
+      text: uploadedFiles.length > 0 ? "Reading and analyzing your file(s)..." : "Analyzing your legal query...",
       sender: "bot",
       timestamp: new Date(),
       isTyping: true,
-      isFileReading: uploadedFile ? true : false,
+      isFileReading: uploadedFiles.length > 0,
     }
     const userMsg: Message = {
       id: Date.now().toString(),
-      text: inputMessage || (uploadedFile ? `Analyze this file: ${uploadedFile.name}` : ""),
+      text: inputMessage || (uploadedFiles.length > 0 ? `Analyze ${uploadedFiles.length} file(s): ${uploadedFiles.map(f => f.name).join(', ')}` : ""),
       sender: "user",
       timestamp: new Date(),
-      fileId: uploadedFile?.id, // Will be updated after successful processing
-      fileName: uploadedFile?.name,
     }
 
     if (currentChat) {
@@ -269,13 +267,17 @@ const LegalComplianceChatBotContent: React.FC = () => {
     }
     setInputMessage("")
     try {
-      // If there's a local file (not yet uploaded), process it first
-      let tempFileData = null
+      // If there are local files (not yet uploaded), process them
+      let tempFileDataArray = []
       
-      if (uploadedFile?.file && !uploadedFile.id) {
+      if (uploadedFiles.length > 0 && uploadedFiles.some(f => f.file && !f.id)) {
         try {
           const fd = new FormData()
-          fd.append('file', uploadedFile.file)
+          uploadedFiles.forEach(uf => {
+            if (uf.file) {
+              fd.append('files', uf.file)
+            }
+          })
           fd.append('userId', userId)
           const uploadRes = await fetch('/api/legalbot/upload', { method: 'POST', body: fd })
           const uploadData = await uploadRes.json()
@@ -284,25 +286,20 @@ const LegalComplianceChatBotContent: React.FC = () => {
             throw new Error(uploadData.error || 'Upload failed')
           }
           
-          // Store temporary file data (not in database yet)
-          tempFileData = uploadData.tempFileData
-          
-          // Check if file was rejected (new logic)
-          if (uploadData.rejected || (tempFileData && tempFileData.rejected)) {
-            // File was rejected but we still continue to process the chat
-            console.log('File was rejected, will show as "File rejected" in chat')
-          }
+          // Store temporary file data array
+          tempFileDataArray = uploadData.tempFileDataArray || []
+          console.log(`Uploaded ${tempFileDataArray.length} file(s)`)
           
         } catch (err) {
           console.error('Upload error', err)
-          toast.push('Failed to process file. Please try again.', 'error')
+          toast.push('Failed to process files. Please try again.', 'error')
           setLoading(false)
           return
         }
       }
 
       const chatId = currentChat?._id
-      const fileDisplayName = tempFileData && tempFileData.rejected ? 'File rejected' : uploadedFile?.name
+      const fileDisplayNames = uploadedFiles.map(f => f.name).join(', ')
       
       const res = await fetch("/api/legalbot", {
         method: "POST",
@@ -310,24 +307,30 @@ const LegalComplianceChatBotContent: React.FC = () => {
         body: JSON.stringify({
           chatId,
           message: inputMessage,
-          title: currentChat?.title || (inputMessage || fileDisplayName || "New Chat").slice(0, 30) + ((inputMessage || fileDisplayName || "").length > 30 ? "…" : ""),
-          tempFileData: tempFileData,
-          fileName: fileDisplayName,
+          title: currentChat?.title || (inputMessage || fileDisplayNames || "New Chat").slice(0, 30) + ((inputMessage || fileDisplayNames || "").length > 30 ? "…" : ""),
+          tempFileDataArray: tempFileDataArray,
+          fileNames: uploadedFiles.map(f => f.name),
         }),
       })
       const data = await res.json()
+      console.log(`[Frontend] API Response Status: ${res.status}, Has chat: ${!!data.chat}, Messages count: ${data.chat?.messages?.length}`)
+      console.log(`[Frontend] Response data:`, data)
       if (data.chat?.messages) {
+        console.log(`[Frontend] First 3 messages:`, data.chat.messages.slice(0, 3).map((m: Message) => ({ id: m.id, sender: m.sender, textLen: m.text?.length })))
         const updatedMessages = data.chat.messages.filter((msg: Message) => msg.id !== tempTypingId)
         const latestMessage = updatedMessages[updatedMessages.length - 1]
+        console.log(`[Frontend] Latest message after filter: ID: ${latestMessage?.id}, Sender: ${latestMessage?.sender}`)
         if (latestMessage?.sender === 'bot') setTypingMessageId(latestMessage.id)
         data.chat.messages = updatedMessages
       }
-  setUploadedFile(null) // Clear file after sending
+  setUploadedFiles([]) // Clear files after sending
       setIsFileReading(false) // Clear file reading state
       if (chatId) {
+        console.log(`[Frontend] Updating existing chat, new messages count: ${data.chat?.messages?.length}`)
         setChatHistory((prev) => prev.map((c) => (c._id === chatId ? data.chat : c)))
         setCurrentChat(data.chat)
       } else {
+        console.log(`[Frontend] Creating new chat, messages count: ${data.chat?.messages?.length}`)
         setChatHistory((prev) => [data.chat, ...prev])
         setCurrentChat(data.chat)
       }
@@ -340,10 +343,19 @@ const LegalComplianceChatBotContent: React.FC = () => {
     } finally { setLoading(false) }
   }
 
-  // --- File Upload Handler ---
+  // --- File Upload Handler --- supports multiple files
   const handleFileUpload = async (file: File) => {
-    // Store locally until user clicks Send; do not change UI
-    setUploadedFile({ file, name: file.name })
+    if (uploadedFiles.length >= 5) {
+      showMessage('Maximum 5 files allowed', 'error')
+      return
+    }
+    // Add file to the array
+    setUploadedFiles(prev => [...prev, { file, name: file.name }])
+  }
+  
+  // Remove a specific file from the array
+  const handleRemoveFile = (index: number) => {
+    setUploadedFiles(prev => prev.filter((_, i) => i !== index))
   }
 
   // --- EDIT USER MESSAGE ---
@@ -396,14 +408,14 @@ const LegalComplianceChatBotContent: React.FC = () => {
   const handleNewChat = () => {
     setCurrentChat(null)
     setTypingMessageId(null)
-    setUploadedFile(null)
+    setUploadedFiles([])
     if (isMobile) setOpenMobile(false)
     else setOpen(false)
   }
   const handleContinueChat = (chat: ChatSession) => {
     setCurrentChat(chat)
     setTypingMessageId(null)
-    setUploadedFile(null)
+    setUploadedFiles([])
     if (isMobile) setOpenMobile(false)
     else setOpen(false)
   }
@@ -563,8 +575,8 @@ const LegalComplianceChatBotContent: React.FC = () => {
             onSendMessage={sendMessage}
             onFileUpload={handleFileUpload}
             locked={!!typingMessageId || loading}
-            uploadedFile={uploadedFile}
-            onRemoveFile={() => setUploadedFile(null)}
+            uploadedFiles={uploadedFiles}
+            onRemoveFile={handleRemoveFile}
           />
         </motion.div>
       </div>
