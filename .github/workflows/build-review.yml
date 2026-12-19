@@ -8,6 +8,11 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,6 +21,8 @@ jobs:
         with:
           node-version: '24'
       - name: Build frontend
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:27017/chat_ci
         working-directory: .
         run: |
           npm ci
