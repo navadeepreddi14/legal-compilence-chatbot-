@@ -13,7 +13,7 @@ A Next.js application for exploring startup compliance questions. The interface 
 
 1. Install Node.js and npm, then run `npm ci`.
 2. Start a local Ollama server and install the model you intend to use. Set `OLLAMA_BASE_URL` in `.env.local` to its base URL, for example `http://localhost:11434`. Set `OLLAMA_MODEL` to the installed model name. The route defaults to `mistral`.
-3. Configure the application’s account and storage integrations separately for authenticated flows. The model settings alone cover only the inference service.
+3. Start a local MongoDB instance. Add `MONGODB_URI=mongodb://127.0.0.1:27017/chat_dev` to `.env.local`. The [database module](src/lib/mongodb.ts) reads it during the build. Use an isolated development database and configure authentication separately.
 4. Run `npm run dev` and open the local address it prints. Check a sample question and verify the error state with the model offline.
 5. Run `npm run lint` and `npm run build` before deployment.
 
